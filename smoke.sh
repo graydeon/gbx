@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end check of the isolation and auto-expiry claims, on live sandboxes. Run it as
-# `sbx verify` or ./smoke.sh. Creates one LXC and one VM per configured node (two VMs on the
+# `gbx verify` or ./smoke.sh. Creates one LXC and one VM per configured node (two VMs on the
 # local backend), checks both claims, then deletes what it made.
 #
 # Isolation, from inside each sandbox: internet and apt must work; IPv6, the LAN, the host and the
@@ -22,14 +22,17 @@
 # Usage: smoke.sh [--fast]    --fast starts the reaper by hand instead of waiting for the timer
 set -uo pipefail
 here=$(dirname "$(readlink -f "$0")")
-sbx() { "$here/sbx" "$@" </dev/null; }  # or its ssh eats the input of the while-read loops
+gbx() { "$here/gbx" "$@" </dev/null; }  # or its ssh eats the input of the while-read loops
 fast=0
 case ${1:-} in "") ;; --fast) fast=1;; *) echo "usage: smoke.sh [--fast]" >&2; exit 1;; esac
 # shellcheck disable=SC2034 # the config fills all three
 declare -A NODE_SSH NODE_SUBNET NODE_TEMPLATE
 NODES=() LOCAL_NAME="" PROBE_TARGETS=""
 # shellcheck source=/dev/null
-. "${SBX_CONFIG:-$HOME/.config/sbx/config}" || exit 1
+config=${GBX_CONFIG:-${SBX_CONFIG:-$HOME/.config/gbx/config}}
+[ -f "$config" ] || config=$HOME/.config/sbx/config  # the name before v0.3
+# shellcheck source=/dev/null
+. "$config" || exit 1
 fail=0 unproven=0 blocked=0 peers_open=0 expired=0 pre=smoke$$-
 
 on() { if [ "$1" = local ]; then bash -c "$2"; else ssh -o BatchMode=yes "${NODE_SSH[$1]}" "$2"; fi </dev/null; }
@@ -71,7 +74,7 @@ check() { # name node ip peer-ips...
 	while read -r spec res; do c[$spec]=$res; done < <(on "$ctl" "$(probe "${tgts[@]}" 1.1.1.1:443 2606:4700:4700::1111:443)")
 	# The sandbox tries the port its control found open, or all common ports if the control found none.
 	local sbt=(); for t in "${tgts[@]}"; do [ "${c[$t]##*:}" = - ] && sbt+=("$t") || sbt+=("${c[$t]}"); done
-	local out out2; out=$(sbx ssh "$n" "$(probe "${sbt[@]}" 1.1.1.1:443 2606:4700:4700::1111:443); $APT" 2>&1)
+	local out out2; out=$(gbx ssh "$n" "$(probe "${sbt[@]}" 1.1.1.1:443 2606:4700:4700::1111:443); $APT" 2>&1)
 	while read -r spec res; do s[$spec]=$res; done <<<"$out"
 	for t in "${tgts[@]}"; do
 		local ct=${c[$t]} key=$t; [ "${ct##*:}" != - ] && key=$ct
@@ -95,12 +98,12 @@ check() { # name node ip peer-ips...
 	[ "$peer_ok" = 1 ] || { echo "FAIL $n: sibling sandbox not proven blocked"; fail=1; }
 	[ "$ctl" = local ] || for t in 10.0.0.0/8=10.255.255.254 172.16.0.0/12=172.31.255.254 192.168.0.0/16=192.168.255.254; do
 		local d0 d1 a=${t#*=}; d0=$(private_drops "$node")
-		out2=$(sbx ssh "$n" "$(probe "$a:9")" 2>/dev/null); d1=$(private_drops "$node")
+		out2=$(gbx ssh "$n" "$(probe "$a:9")" 2>/dev/null); d1=$(private_drops "$node")
 		if [ "$out2" = "$a:9 $a:-" ] && [ "${d1:-0}" -gt "${d0:-0}" ]; then row "$n" "${t%=*} ($a)" "drops +$((d1 - d0))" blocked pass
 		else row "$n" "${t%=*} ($a)" "drops ${d0:-?}->${d1:-?}" "${out2:-no answer}" FAIL; fail=1; fi
 	done
 	[ "$ctl" = local ] || for t in "$own" "$@"; do
-		local d0 d1; d0=$(port_drops "$node"); out2=$(sbx ssh "$n" "$(forge "$t" "${ip%.*}.1")" 2>&1); d1=$(port_drops "$node")
+		local d0 d1; d0=$(port_drops "$node"); out2=$(gbx ssh "$n" "$(forge "$t" "${ip%.*}.1")" 2>&1); d1=$(port_drops "$node")
 		if [ "$out2" = "forged blocked own open" ] && [ "${d1:-0}" -gt "${d0:-0}" ]; then row "$n" "as $t" "drops +$((d1 - d0))" blocked pass
 		else row "$n" "as $t" "drops ${d0:-?}->${d1:-?}" "$out2" FAIL; fail=1; fi
 		[ "$t" = "$own" ] || on "$ctl" "timeout 5 bash -c 'echo >/dev/tcp/$t/22'" 2>/dev/null ||
@@ -145,7 +148,7 @@ expire() { # name node kind id
 	else on "$2" "$([ "$3" = lxc ] && echo pct || echo qm) set $4 --tags 'sbx;$tag'" >/dev/null; fi ||
 		{ echo "FAIL $1: could not set its expiry"; fail=1; }
 }
-gone() { local l; l=$(sbx list) && awk -v n="$1" '$1 == n {f = 1} END {exit f}' <<<"$l"; }
+gone() { local l; l=$(gbx list) && awk -v n="$1" '$1 == n {f = 1} END {exit f}' <<<"$l"; }
 reaped() { # name node kind id ip since how
 	local left limit=$((SECONDS + 720)) by=$7
 	[ "$7" = timer ] || limit=$((SECONDS + 60))
@@ -165,16 +168,16 @@ reaped() { # name node kind id ip since how
 		*) row "$1" "expired" "$by" "LEFTOVERS" FAIL; echo "$left"; fail=1;;
 	esac
 }
-start_reaper() { if [ "$1" = "$LOCAL_NAME" ]; then sbx reap >/dev/null; else on "$1" 'systemctl start sbx-reap.service'; fi; }
+start_reaper() { if [ "$1" = "$LOCAL_NAME" ]; then gbx reap >/dev/null; else on "$1" 'systemctl start sbx-reap.service'; fi; }
 
-mine() { sbx list | awk -F'\t' -v p="$pre" 'NR > 1 && index($1, p) == 1 {print $1, $2, $3, $4, $5}'; }
+mine() { gbx list | awk -F'\t' -v p="$pre" 'NR > 1 && index($1, p) == 1 {print $1, $2, $3, $4, $5}'; }
 # shellcheck disable=SC2317,SC2329 # run by the trap
 cleanup() {
 	local left n; trap - EXIT; wait
 	for _ in 1 2 3; do  # one by one and again: the reaper may be deleting the same sandbox
 		left=$(mine) && [ -z "$left" ] && return
 		# shellcheck disable=SC2013 # names have no spaces
-		for n in $(awk '{print $1}' <<<"$left"); do sbx destroy "$n" >/dev/null 2>&1; done
+		for n in $(awk '{print $1}' <<<"$left"); do gbx destroy "$n" >/dev/null 2>&1; done
 	done
 	left=$(mine) && [ -z "$left" ] || { echo "FAIL cleanup, still there: ${left:-unknown}"; exit 1; }
 }
@@ -190,7 +193,7 @@ for node in "${hosts[@]}"; do
 	for k in $kinds; do
 		name=$pre$(tr -c 'a-z0-9\n' - <<<"${node,,}")-$k
 		( a=(--host "$node"); [ "$k" = lxc ] || a+=(--vm)
-		  r=$(sbx create --ttl 1 --name "$name" "${a[@]}" 2>&1 | tail -1)
+		  r=$(gbx create --ttl 1 --name "$name" "${a[@]}" 2>&1 | tail -1)
 		  [ "$r" = "$name" ] || echo "FAIL create $name: $r" ) &
 	done
 done
@@ -214,15 +217,15 @@ first=$(awk '!seen[$2]++' <<<"$inv") second=$(awk 'seen[$2]++' <<<"$inv")
 while read -r n node k id _; do expire "$n" "$node" "$k" "$id"; done <<<"$first"
 [ $fast = 1 ] || echo "waiting for the reaper timer (up to 12 min)"
 while read -r n node k id ip; do
-	h=$how; [ "$node" != "$LOCAL_NAME" ] || h="sbx reap"
+	h=$how; [ "$node" != "$LOCAL_NAME" ] || h="gbx reap"
 	[ "$h" = timer ] || start_reaper "$node"
 	reaped "$n" "$node" "$k" "$id" "$ip" "$since" "$h"
 done <<<"$first"
 while read -r n node k id ip; do
-	if sbx ssh "$n" true; then row "$n" "not expired" - "still running" pass
+	if gbx ssh "$n" true; then row "$n" "not expired" - "still running" pass
 	else row "$n" "not expired" - "gone or down" FAIL; fail=1; fi
 	expire "$n" "$node" "$k" "$id"; start_reaper "$node"
-	h=service; [ "$node" != "$LOCAL_NAME" ] || h="sbx reap"
+	h=service; [ "$node" != "$LOCAL_NAME" ] || h="gbx reap"
 	reaped "$n" "$node" "$k" "$id" "$ip" "$since" "$h"
 done <<<"$second"
 for node in "${NODES[@]}"; do

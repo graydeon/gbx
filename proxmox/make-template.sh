@@ -1,7 +1,7 @@
 #!/bin/sh
-# Build the sbx VM template on a Proxmox VE node from the Debian 13 cloud image. As root on the node:
+# Build the gbx VM template on a Proxmox VE node from the Debian 13 cloud image. As root on the node:
 #   sh make-template.sh ID STORAGE      e.g. sh make-template.sh 990 local-zfs
-# ID: unused VMID outside the sandbox range; put it in the sbx config as NODE_TEMPLATE.
+# ID: unused VMID outside the sandbox range; put it in the gbx config as NODE_TEMPLATE.
 # STORAGE: storage for the template disk (sandbox VMs are linked clones on it).
 set -eu
 id=${1:?usage: make-template.sh ID STORAGE} st=${2:?usage: make-template.sh ID STORAGE}

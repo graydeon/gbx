@@ -1,5 +1,5 @@
 #!/bin/sh
-# Destroy expired sbx sandboxes on this node.
+# Destroy expired gbx sandboxes on this node.
 # Only touches VMID 900-989 carrying tag "sbx" and an expired "exp-<epoch>" tag.
 set -u
 now=$(date +%s)

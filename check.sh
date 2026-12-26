@@ -7,7 +7,7 @@ cd "$(dirname "$(readlink -f "$0")")"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 schemas=${LIBVIRT_SCHEMAS:-/usr/share/libvirt/schemas}
 
-shellcheck sbx smoke.sh check.sh nettest.sh install.sh proxmox/install.sh proxmox/make-template.sh proxmox/sbx-reap
+shellcheck gbx smoke.sh check.sh nettest.sh install.sh proxmox/install.sh proxmox/make-template.sh proxmox/sbx-reap
 echo "ok shellcheck"
 
 for f in sbx-inet-only:nwfilter sbx-net:network; do
@@ -29,7 +29,7 @@ sed -n "s/.*dstipaddr='\([0-9.]*\)' dstipmask='\([0-9]*\)'.*/\1\/\2/p" libvirt/s
 diff "$tmp/nft" "$tmp/xml"
 echo "ok both firewall templates block the same ranges"
 
-# What is piped into sbx ssh must reach the sandbox, and create must still send the public key.
+# What is piped into gbx ssh must reach the sandbox, and create must still send the public key.
 # The stub ssh reads its input to the end, as the real one may.
 mkdir "$tmp/bin"
 cat >"$tmp/bin/ssh" <<EOF
@@ -65,14 +65,14 @@ pve1/qemu-server/904.conf:name: tmpl
 pve1/qemu-server/904.conf:tags: sbx
 pve1/qemu-server/904.conf:template: 1
 EOF
-run() { PATH="$tmp/bin:$PATH" HOME="$tmp" SBX_CONFIG="$tmp/config" ./sbx "$@"; }
+run() { PATH="$tmp/bin:$PATH" HOME="$tmp" GBX_CONFIG="$tmp/config" ./gbx "$@"; }
 got=$(head -c 3000000 /dev/zero | run ssh a wc -c)
-[ "$got" = 3000000 ] || { echo "sbx ssh: 3000000 bytes piped in, $got arrived"; exit 1; }
+[ "$got" = 3000000 ] || { echo "gbx ssh: 3000000 bytes piped in, $got arrived"; exit 1; }
 touch "$tmp/none"
 got=$(printf 'x\ny\n' | { read -r _; run create --name new >/dev/null; cat; })
-[ "$got" = y ] || { echo "sbx create read the caller's input"; exit 1; }
+[ "$got" = y ] || { echo "gbx create read the caller's input"; exit 1; }
 cmp "$tmp/key.pub" "$tmp/key.got"
-echo "ok sbx ssh passes its input on, sbx create leaves it alone and sends the key"
+echo "ok gbx ssh passes its input on, gbx create leaves it alone and sends the key"
 
 # A name that does not exist ends there: one line on stderr, exit 1, and no ssh or scp with an empty host.
 rm "$tmp/none"
@@ -80,27 +80,37 @@ printf '#!/bin/sh\necho scp ran\n' >"$tmp/bin/scp"; chmod +x "$tmp/bin/scp"
 for c in "ssh nope true" "cp nope:/x $tmp/" "ip nope" "extend nope 1" "destroy nope"; do
 	# shellcheck disable=SC2086 # split into arguments on purpose
 	got=$(run $c 2>&1 </dev/null) && rc=0 || rc=$?
-	[ "$rc" = 1 ] && [ "$got" = "sbx: no sandbox nope" ] || { echo "sbx $c: exit $rc, $got"; exit 1; }
+	[ "$rc" = 1 ] && [ "$got" = "gbx: no sandbox nope" ] || { echo "gbx $c: exit $rc, $got"; exit 1; }
 done
 echo "ok a name that does not exist stops ssh, cp, ip, extend and destroy"
 
 # The lookup reads config files: it finds a container and a VM by name or id, and nothing that is not a sandbox.
 for c in "a 10.10.0.10" "900 10.10.0.10" "b 10.10.0.11" "901 10.10.0.11"; do
 	got=$(run ip "${c% *}" 2>&1) || true
-	[ "$got" = "${c#* } via root@pve1" ] || { echo "sbx ip ${c% *}: $got"; exit 1; }
+	[ "$got" = "${c#* } via root@pve1" ] || { echo "gbx ip ${c% *}: $got"; exit 1; }
 done
 for c in untagged 902 snap 903 b-old tmpl 904; do
 	got=$(run destroy "$c" 2>&1) && rc=0 || rc=$?
-	[ "$rc" = 1 ] && [ "$got" = "sbx: no sandbox $c" ] || { echo "sbx destroy $c: exit $rc, $got"; exit 1; }
+	[ "$rc" = 1 ] && [ "$got" = "gbx: no sandbox $c" ] || { echo "gbx destroy $c: exit $rc, $got"; exit 1; }
 done
 touch "$tmp/down"
 for c in "ip a" "destroy a"; do
 	# shellcheck disable=SC2086 # split into arguments on purpose
 	got=$(run $c 2>&1) && rc=0 || rc=$?
-	[ "$rc" = 1 ] && [ "$got" = "sbx: cannot read the guests from pve1" ] || { echo "sbx $c, node down: exit $rc, $got"; exit 1; }
+	[ "$rc" = 1 ] && [ "$got" = "gbx: cannot read the guests from pve1" ] || { echo "gbx $c, node down: exit $rc, $got"; exit 1; }
 done
 rm "$tmp/down"
 echo "ok the lookup finds sandboxes only, and says so when the node cannot be read"
+
+# The config and key of the earlier name, sbx, are read when there are none under the new name.
+mkdir -p "$tmp/old/.config/sbx" "$tmp/old/.ssh"
+sed "s|; KEY=.*||" "$tmp/config" >"$tmp/old/.config/sbx/config"; : >"$tmp/old/.ssh/sbx_ed25519"
+got=$(PATH="$tmp/bin:$PATH" HOME="$tmp/old" bash -x ./gbx ip a 2>&1) || { echo "gbx with an sbx config: $got"; exit 1; }
+grep -q "^+ KEY=$tmp/old/.ssh/sbx_ed25519" <<<"$got" || { echo "gbx did not take the sbx key"; exit 1; }
+mkdir "$tmp/old/.config/gbx"; echo 'NODES=()' >"$tmp/old/.config/gbx/config"
+got=$(PATH="$tmp/bin:$PATH" HOME="$tmp/old" ./gbx ip a 2>&1) && { echo "gbx preferred the sbx config"; exit 1; }
+[[ $got == *"/.config/gbx/config sets no NODES"* ]] || { echo "gbx with both configs: $got"; exit 1; }
+echo "ok the sbx config and key are still read"
 
 # A wrong storage name must stop make-template.sh before it makes a VM.
 cat >"$tmp/bin/pvesm" <<'EOF'

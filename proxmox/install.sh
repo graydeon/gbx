@@ -1,12 +1,12 @@
 #!/bin/sh
-# Install the sbx bridge, guard and reaper on a Proxmox VE node. As root on the node:
+# Install the gbx bridge, guard and reaper on a Proxmox VE node. As root on the node:
 #   sh install.sh SUBNET [UPLINK [ID_MIN ID_MAX]]      e.g. sh install.sh 10.10.0 vmbr0 900 989
 #   sh install.sh --rules SUBNET ...                   only print the firewall rules, change nothing
 # Run it again to upgrade or to change an argument: the new rules replace the live ones in one step.
 # SUBNET: first three octets of an unused /24 for this node's sandboxes (bridge gets .1).
 # UPLINK: bridge or NIC carrying the node's internet route (default vmbr0).
-# ID_MIN ID_MAX: sandbox VMID range, as in the sbx config (default 900 989). It must match: the
-#   firewall ties each sandbox to the address sbx derives from its VMID.
+# ID_MIN ID_MAX: sandbox VMID range, as in the gbx config (default 900 989). It must match: the
+#   firewall ties each sandbox to the address gbx derives from its VMID.
 # Expects sbx.nft and sbx-reap next to this script.
 # Undo: systemctl disable --now sbx-guard sbx-reap.timer (drops both nft tables);
 #       ifdown vmbrsbx; rm /etc/network/interfaces.d/sbx /etc/systemd/system/sbx-* /etc/sbx -r /usr/local/sbin/sbx-reap
@@ -62,7 +62,7 @@ sed "s/900/$lo/g; s/989/$hi/g" "$here/sbx-reap" >/usr/local/sbin/sbx-reap && chm
 load() { cat <<EOF
 $1=/usr/sbin/sysctl -w net.ipv4.ip_forward=1
 $1=/usr/sbin/nft -f /etc/sbx/sbx.nft
-# Docker hosts have FORWARD policy DROP in iptables; let sbx through it.
+# Docker hosts have FORWARD policy DROP in iptables; let the sandboxes through it.
 $1=/bin/sh -c 'iptables -nL DOCKER-USER >/dev/null 2>&1 || exit 0; \\
   iptables -C DOCKER-USER -i vmbrsbx -o vmbr0 -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -i vmbrsbx -o vmbr0 -j ACCEPT; \\
   iptables -C DOCKER-USER -o vmbrsbx -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -o vmbrsbx -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT'

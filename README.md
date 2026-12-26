@@ -1,8 +1,8 @@
-![sbx: a sandbox reaches the internet, not your LAN, the host, or other sandboxes](assets/banner.png)
+![gbx: a sandbox reaches the internet, not your LAN, the host, or other sandboxes](assets/banner.png)
 
-# sbx: throwaway internet-only sandboxes on Proxmox
+# gbx: throwaway internet-only sandboxes on Proxmox
 
-`sbx` gives an AI agent (or you) a fresh Debian 13 LXC container or VM on your Proxmox VE
+`gbx` gives an AI agent (or you) a fresh Debian 13 LXC container or VM on your Proxmox VE
 host in under a minute. The sandbox reaches the internet and nothing else: not your LAN, not
 the Proxmox host, not other sandboxes, not other private ranges. It deletes itself when its
 time runs out.
@@ -12,7 +12,10 @@ reaper timer on each Proxmox node.
 
 ## Tested
 
-`sbx verify` checks the isolation and expiry claims on live sandboxes; [Verify](#verify) says
+The name is short for guest box: Proxmox calls its containers and VMs guests. Until v0.2.3 the
+program was called `sbx`; [Upgrading from sbx](#upgrading-from-sbx) has the two steps.
+
+`gbx verify` checks the isolation and expiry claims on live sandboxes; [Verify](#verify) says
 how. Last full run, 2026-12-24, on a two-node Proxmox VE 9.2 cluster with one LXC and one VM per
 node:
 
@@ -35,16 +38,16 @@ on one throwaway Proxmox VE 9.3 node, itself a VM (nested KVM, directory storage
   from an LXC and from a VM.
 - The upgrade ran with 2 LXCs, a VM and a guest that is not a sandbox attached. All kept their
   network, and connections opened before it stayed up. Everything came back after a node reboot.
-- A full `sbx verify` passed with one LXC and one VM. An earlier run failed one check:
+- A full `gbx verify` passed with one LXC and one VM. An earlier run failed one check:
   `apt-get update` in the VM, while its first-boot upgrade still held the apt lock.
-- On 2026-12-25 `sbx verify --fast` also passed on each node of a two-node cluster, one node at a
+- On 2026-12-25 `gbx verify --fast` also passed on each node of a two-node cluster, one node at a
   time. One of them runs Docker, with containers up.
 - Not tested with the new check: sandboxes on different nodes of a cluster, the Proxmox firewall
   turned on.
 
 `nettest.sh` repeats the attacks in a simulated network, and CI runs it.
 
-Timings on the author's hardware: an LXC is SSH-ready 34.2s after `sbx create`, a VM 48.0s.
+Timings on the author's hardware: an LXC is SSH-ready 34.2s after `gbx create`, a VM 48.0s.
 On a fresh nested-KVM test box running Proxmox VE 9.2 on Debian 13, 39.6s and 67.7s, and
 about 3.5 minutes from a blank Proxmox install to the first sandbox.
 
@@ -54,7 +57,7 @@ On each Proxmox node:
 
 - Proxmox VE 9 on Debian 13, one node or a cluster. Tested on 9.2 with nftables 1.1.3: a
   two-node cluster on ZFS, and a single node with directory storage installed on plain Debian 13.
-- Root SSH key login from the machine running sbx (`ssh root@NODE true` must work without a
+- Root SSH key login from the machine running gbx (`ssh root@NODE true` must work without a
   prompt; connect once to accept the host key).
 - nftables with the `inet` and `bridge` families (Proxmox VE 9 has both). The guard is two
   tables of its own, loaded by `sbx-guard.service`. Nothing else may flush the ruleset after
@@ -67,16 +70,16 @@ On each Proxmox node:
   if it is missing.
 - A storage for sandbox disks that allows container and VM images (content `rootdir,images`).
 
-On the machine running sbx: `bash`, `jq`, `ssh`, `flock`.
+On the machine running gbx: `bash`, `jq`, `ssh`, `flock`.
 
 ## Setup
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/graydeon/sbx/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/graydeon/gbx/main/install.sh | bash
 ```
 
-Or read it first: `curl -fsSLO https://raw.githubusercontent.com/graydeon/sbx/main/install.sh`, look at it, then `bash install.sh`.
-From a clone: `git clone https://github.com/graydeon/sbx && cd sbx && ./install.sh`, or put it on PATH by hand with `ln -s "$PWD/sbx" ~/.local/bin/sbx`. The steps below say `proxmox/`; with the installer that tree is at `~/.local/share/sbx/proxmox/`.
+Or read it first: `curl -fsSLO https://raw.githubusercontent.com/graydeon/gbx/main/install.sh`, look at it, then `bash install.sh`.
+From a clone: `git clone https://github.com/graydeon/gbx && cd gbx && ./install.sh`, or put it on PATH by hand with `ln -s "$PWD/gbx" ~/.local/bin/gbx`. The steps below say `proxmox/`; with the installer that tree is at `~/.local/share/gbx/proxmox/`.
 
 To upgrade, run the installer again; it keeps your config. Going from v0.1.0 to v0.2.0 needs no
 change on the nodes.
@@ -89,52 +92,52 @@ same arguments as the first time. Until then the node keeps the old firewall, in
 forge a sibling's or a LAN host's address. The new rules replace the old ones in one step and cover
 sandboxes that are already running, with no restart. Connections stay up.
 
-- Give `install.sh` the same `ID_MIN ID_MAX` as in the sbx config. A sandbox whose VMID and address
+- Give `install.sh` the same `ID_MIN ID_MAX` as in the gbx config. A sandbox whose VMID and address
   do not match the node's range gets no network.
 - Another guest that you attached to `vmbrsbx` yourself keeps working if its address is in the /24,
   outside the sandbox addresses (`.2` to `.9`, and above `.99` with the default range) and set by hand.
 - Connections that were forged before the upgrade are still tracked by the node until they time out.
   To drop them, restart the node, or run `conntrack -F` (the node may lose NATed connections).
 
-1. Make the sandbox key on the machine running sbx. It only opens sandboxes.
-   `ssh-keygen -t ed25519 -N '' -f ~/.ssh/sbx_ed25519`
+1. Make the sandbox key on the machine running gbx. It only opens sandboxes.
+   `ssh-keygen -t ed25519 -N '' -f ~/.ssh/gbx_ed25519`
 2. On each node, install the bridge, guard and reaper. Give each node its own unused /24
    (first three octets) and the bridge or NIC that carries its internet route (default `vmbr0`):
-   `ssh root@pve1 mkdir -p /root/sbx && scp proxmox/* root@pve1:/root/sbx/ && ssh root@pve1 sh /root/sbx/install.sh 10.10.0 vmbr0`
+   `ssh root@pve1 mkdir -p /root/gbx && scp proxmox/* root@pve1:/root/gbx/ && ssh root@pve1 sh /root/gbx/install.sh 10.10.0 vmbr0`
 3. Download the LXC template on each node:
    `ssh root@pve1 'pveam update && pveam available --section system | grep debian-13-standard.*amd64'`, then
    `ssh root@pve1 pveam download local debian-13-standard_<version>_amd64.tar.zst`
 4. Build the VM template on each node with an unused VMID outside 900-989 and a storage
    that holds VM disks (it downloads and SHA512-checks the Debian 13 cloud image).
    `ssh root@pve1 pvesm status` lists the storages; without ZFS it is usually `local-lvm`:
-   `ssh root@pve1 sh /root/sbx/make-template.sh 990 local-zfs`
-5. Write the config (the installer already copied `config.example` to `~/.config/sbx/config`;
-   from a clone: `mkdir -p ~/.config/sbx && cp config.example ~/.config/sbx/config`), then
+   `ssh root@pve1 sh /root/gbx/make-template.sh 990 local-zfs`
+5. Write the config (the installer already copied `config.example` to `~/.config/gbx/config`;
+   from a clone: `mkdir -p ~/.config/gbx && cp config.example ~/.config/gbx/config`), then
    set the nodes, their ssh targets, subnets and template IDs. If your storage is not
    `local-zfs`, set `ROOTFS_STORAGE`. `create` refuses unless the sandbox's size plus
    `RESERVE_MEM` (4096 MB) and `RESERVE_DISK` (20 GB) is free on the node; on a small host, lower them.
-   sbx can run on the node itself with `NODE_SSH[pve1]=root@localhost`.
-6. Run `sbx verify`. It proves the setup on
+   gbx can run on the node itself with `NODE_SSH[pve1]=root@localhost`.
+6. Run `gbx verify`. It proves the setup on
    live sandboxes, prints a table and cleans up; see [Verify](#verify). Add your own LAN hosts to
    `PROBE_TARGETS` in the config so it tests them too.
 
 ## Commands
 
 ```
-sbx create [--host NODE] [--vm] [--cpu N] [--mem MB] [--disk GB] [--ttl HOURS] [--name NAME]
-sbx list                  # NAME HOST KIND ID IP STATUS EXPIRES CPU MEM
-sbx ssh NAME [CMD...]     # root in LXC; user "sbx" with passwordless sudo in VMs
-sbx cp SRC DST            # NAME:/path on the remote side
-sbx ip NAME               # "IP via JUMPHOST"
-sbx extend NAME HOURS
-sbx destroy NAME...
-sbx verify [--fast]       # prove isolation and expiry on live sandboxes
+gbx create [--host NODE] [--vm] [--cpu N] [--mem MB] [--disk GB] [--ttl HOURS] [--name NAME]
+gbx list                  # NAME HOST KIND ID IP STATUS EXPIRES CPU MEM
+gbx ssh NAME [CMD...]     # root in LXC; user "sbx" with passwordless sudo in VMs
+gbx cp SRC DST            # NAME:/path on the remote side
+gbx ip NAME               # "IP via JUMPHOST"
+gbx extend NAME HOURS
+gbx destroy NAME...
+gbx verify [--fast]       # prove isolation and expiry on live sandboxes
 ```
 
 `create` prints the name once SSH answers. Defaults: LXC on the first node, 2 CPU, 2048 MB,
-16 GB, 8 hours. Limits and defaults are in the config. `sbx ssh` jumps through the node.
+16 GB, 8 hours. Limits and defaults are in the config. `gbx ssh` jumps through the node.
 To reach a web UI in a sandbox, tunnel it: `ssh -J root@pve1 -L 8080:localhost:8080 root@IP`
-with `-i ~/.ssh/sbx_ed25519`.
+with `-i ~/.ssh/gbx_ed25519`.
 
 ## LXC or VM
 
@@ -145,7 +148,7 @@ with `-i ~/.ssh/sbx_ed25519`.
 
 ## Threat model
 
-The sandbox is assumed hostile: its user has root inside and runs anything. sbx protects your
+The sandbox is assumed hostile: its user has root inside and runs anything. gbx protects your
 network, the node and the other sandboxes from it at the IP level. It does not protect the internet from it, or
 anything you put inside it.
 
@@ -183,13 +186,13 @@ Not isolated:
 - Your own public IP and its port forwards are reachable like any internet host.
 - A LAN on addresses outside the table (public ranges, 198.18.0.0/15 and so on) is not covered.
 - The guard fails open. If its tables are removed (`systemctl stop sbx-guard`, a ruleset
-  flush), running sandboxes lose the protection, and `sbx create` does not check for it. The
+  flush), running sandboxes lose the protection, and `gbx create` does not check for it. The
   bridge then also hands every sandbox the packets meant for its siblings.
-  `sbx verify` does.
+  `gbx verify` does.
 - CPU, memory and disk are capped per sandbox. Bandwidth and disk I/O are not.
 - SSH host keys are not checked (the sandboxes are new every time), so the path between the
   node and a sandbox is trusted.
-- Anyone with root on the node, or with the sbx key and SSH access to the node, can enter every
+- Anyone with root on the node, or with the gbx key and SSH access to the node, can enter every
   sandbox.
 
 Drops are counted: `nft list table inet sbx_guard` and `nft list table bridge sbx_iso` on the
@@ -198,9 +201,9 @@ node.
 ## Reaper
 
 Each sandbox carries an `exp-<epoch>` tag. `sbx-reap.timer` on every node destroys expired
-sandboxes every 10 minutes. It and sbx only ever touch VMIDs in the configured range
+sandboxes every 10 minutes. It and gbx only ever touch VMIDs in the configured range
 (900-989) that carry the `sbx` tag; every Proxmox query filters on that range first.
-`sbx extend` pushes the expiry out. So a sandbox can outlive its expiry by about 11 minutes, or
+`gbx extend` pushes the expiry out. So a sandbox can outlive its expiry by about 11 minutes, or
 longer while the node is down.
 
 The firewall does not change when a sandbox comes or goes: the guard covers the whole bridge and
@@ -209,9 +212,17 @@ removes its config, disks, network interface and any `/etc/pve/firewall/<id>.fw`
 stays as it is. The local libvirt backend does bind its filter per VM, and libvirt drops that
 binding with the VM.
 
+## Upgrading from sbx
+
+Run the installer again and use `gbx` where you typed `sbx`. Nothing changes on the Proxmox nodes:
+the bridge, firewall tables, reaper, `/etc/sbx` and the `sbx` tag keep their names, so running
+sandboxes and the isolation are untouched. `gbx` reads `~/.config/sbx/config`,
+`~/.ssh/sbx_ed25519`, `SBX_CONFIG` and `SBX_KEY` when there is nothing under the new name. Then
+remove the old command: `rm ~/.local/bin/sbx; rm -r ~/.local/share/sbx`.
+
 ## Verify
 
-`sbx verify` (the same as `smoke.sh`) creates an LXC and a VM on every node and exits 0 only if
+`gbx verify` (the same as `smoke.sh`) creates an LXC and a VM on every node and exits 0 only if
 all of this holds:
 
 - Internet and `apt-get update` work from inside.
@@ -233,13 +244,13 @@ instead. It only creates and deletes its own sandboxes, but the reaper it starts
 any other sandbox that has already expired, as the timer would.
 
 `check.sh` runs the static checks that CI runs: shellcheck, the libvirt templates against
-libvirt's own schemas, `nft -c` on the guard, and that `sbx ssh` passes on its input.
+libvirt's own schemas, `nft -c` on the guard, and that `gbx ssh` passes on its input.
 `sudo ./nettest.sh` attacks the guard in a simulated network; each attack must first work with the
 per-port rules emptied. CI runs both, but has no Proxmox node, so a green CI does not prove isolation on yours.
 
 ## Rules for agents
 
-- Use `sbx` for every sandbox. Do not run `pct`, `qm` or `virsh` against anything else, and
+- Use `gbx` for every sandbox. Do not run `pct`, `qm` or `virsh` against anything else, and
   do not change host networking, storage or other guests.
 - Untrusted code, images and installers run inside a sandbox, never on a host.
 - Do not put secrets in a sandbox you would not post publicly.
@@ -253,21 +264,21 @@ per-port rules emptied. CI runs both, but has no Proxmox node, so a green CI doe
 
 ## Local libvirt backend (experimental)
 
-Tested on one machine only. Runs VM sandboxes on the machine running sbx, behind a libvirt
+Tested on one machine only. Runs VM sandboxes on the machine running gbx, behind a libvirt
 NAT network `sbx` and nwfilter `sbx-inet-only` with the same block list. It does not have the
 per-sandbox address check of the Proxmox guard.
 
 1. Needs libvirt (`qemu:///system` access), `virt-install`, `qemu-img`, `genisoimage`, `curl`.
-2. Set `LOCAL_NAME` and an unused `LOCAL_SUBNET` in the config, then `sbx setup-local`.
+2. Set `LOCAL_NAME` and an unused `LOCAL_SUBNET` in the config, then `gbx setup-local`.
 3. Reaper: `cp libvirt/sbx-reap.* ~/.config/systemd/user/ && systemctl --user enable --now sbx-reap.timer`
-   (expects sbx at `~/.local/bin/sbx`).
+   (expects gbx at `~/.local/bin/gbx`).
 
-Use `sbx create --host LOCAL_NAME`. Some hosts reset-loop at boot without a VGA device, so
+Use `gbx create --host LOCAL_NAME`. Some hosts reset-loop at boot without a VGA device, so
 VMs get one even though they are headless.
 
 ## Files
 
-- `sbx`: the CLI. `config.example`: the config.
+- `gbx`: the CLI. `config.example`: the config.
 - `proxmox/`: node install (`install.sh`, `sbx.nft`, `sbx-reap`, `make-template.sh`).
   `install.sh` lists the undo steps.
 - `libvirt/`: the experimental local backend.

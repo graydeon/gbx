@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# sbx: throwaway LXC containers and VMs on Proxmox VE (and optionally local libvirt) for AI agents.
+# gbx: throwaway LXC containers and VMs on Proxmox VE (and optionally local libvirt) for AI agents.
 # Sandboxes get internet only: no LAN, no host services. See README.md.
 set -euo pipefail
 
-die() { echo "sbx: $*" >&2; exit 1; }
+die() { echo "gbx: $*" >&2; exit 1; }
 HERE=$(dirname "$(readlink -f "$0")")
-CONFIG=${SBX_CONFIG:-$HOME/.config/sbx/config}
+# The program was called sbx before v0.3: its config, key and variables are still read.
+CONFIG=${GBX_CONFIG:-${SBX_CONFIG:-$HOME/.config/gbx/config}}
+[ -f "$CONFIG" ] || [ -n "${GBX_CONFIG:-${SBX_CONFIG:-}}" ] || [ ! -f "$HOME/.config/sbx/config" ] || CONFIG=$HOME/.config/sbx/config
 declare -A NODE_SSH NODE_SUBNET NODE_TEMPLATE
 NODES=()
 [ -f "$CONFIG" ] || die "no config at $CONFIG; start from $HERE/config.example"
@@ -22,7 +24,8 @@ done
 : "${MAX_CPU:=8}" "${MAX_MEM:=16384}" "${MAX_DISK:=64}" "${MAX_TTL:=72}"
 : "${NODE_MAX:=12}" "${RESERVE_MEM:=4096}" "${RESERVE_DISK:=20}" "${DNS:=1.1.1.1 9.9.9.9}"
 : "${LOCAL_NAME:=}" "${LOCAL_SUBNET:=}" "${LOCAL_DIR:=$HOME/sbx-vms}" "${LOCAL_MAX:=4}" "${LOCAL_MAX_MEM:=8192}"
-KEY=${SBX_KEY:-${KEY:-$HOME/.ssh/sbx_ed25519}}
+KEY=${GBX_KEY:-${SBX_KEY:-${KEY:-}}}
+[ -n "$KEY" ] || { KEY=$HOME/.ssh/gbx_ed25519; [ -f "$KEY" ] || [ ! -f "$HOME/.ssh/sbx_ed25519" ] || KEY=$HOME/.ssh/sbx_ed25519; }
 # Sandbox IP is <subnet>.<id - ID_MIN + 10>; .1 is the bridge gateway.
 [ "$ID_MIN" -ge 100 ] 2>/dev/null && [ "$ID_MAX" -ge "$ID_MIN" ] && [ $((ID_MAX - ID_MIN)) -le 244 ] ||
 	die "ID_MIN..ID_MAX must be integers, ID_MIN >= 100, at most 245 IDs (one /24)"
@@ -35,23 +38,23 @@ SSHO=(-i "$KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHo
 is_local() { [ -n "$LOCAL_NAME" ] && [ "$1" = "$LOCAL_NAME" ]; }
 subnet() { if is_local "$1"; then echo "$LOCAL_SUBNET"; elif [ -n "$1" ]; then echo "${NODE_SUBNET[$1]:-}"; fi; }
 pve_in() { local h=$1; shift; ssh -o BatchMode=yes -o ConnectTimeout=10 "${NODE_SSH[$h]}" "$@"; }
-pve()   { pve_in "$@" </dev/null; }  # or it eats what was piped into sbx; pve_in is for commands that read stdin
+pve()   { pve_in "$@" </dev/null; }  # or it eats what was piped into gbx; pve_in is for commands that read stdin
 posint() { [[ $2 =~ ^[1-9][0-9]{0,5}$ ]] || die "$1 must be a positive integer"; }
 HOSTS="${NODES[*]}${LOCAL_NAME:+ $LOCAL_NAME}"
 
 usage() { cat <<EOF
-sbx create [--host ${HOSTS// /|}] [--vm] [--cpu N] [--mem MB] [--disk GB] [--ttl HOURS] [--name NAME]
+gbx create [--host ${HOSTS// /|}] [--vm] [--cpu N] [--mem MB] [--disk GB] [--ttl HOURS] [--name NAME]
            Default: LXC on $DEFAULT_HOST, $DEF_CPU cpu, $DEF_MEM MB, $DEF_DISK GB, $DEF_TTL h.${LOCAL_NAME:+ $LOCAL_NAME is VM only.}
            Prints the sandbox name once SSH answers.
-sbx list                     All sandboxes on all hosts.
-sbx ssh NAME [CMD...]        Shell or one command (root in LXC, user "sbx" with sudo in VMs).
-sbx cp SRC DST               scp; prefix the remote side with NAME: (e.g. sbx cp NAME:/root/out.txt .)
-sbx ip NAME                  Print the sandbox IP and jump host.
-sbx extend NAME HOURS        Push the expiry out to now + HOURS.
-sbx destroy NAME...          Stop and delete.
-sbx reap                     Delete expired local sandboxes (Proxmox nodes reap every 10 min).
-sbx verify [--fast]          Prove isolation and expiry on live throwaway sandboxes (--fast skips the timer wait).
-sbx setup-local              Set up the local libvirt backend (experimental).
+gbx list                     All sandboxes on all hosts.
+gbx ssh NAME [CMD...]        Shell or one command (root in LXC, user "sbx" with sudo in VMs).
+gbx cp SRC DST               scp; prefix the remote side with NAME: (e.g. gbx cp NAME:/root/out.txt .)
+gbx ip NAME                  Print the sandbox IP and jump host.
+gbx extend NAME HOURS        Push the expiry out to now + HOURS.
+gbx destroy NAME...          Stop and delete.
+gbx reap                     Delete expired local sandboxes (Proxmox nodes reap every 10 min).
+gbx verify [--fast]          Prove isolation and expiry on live throwaway sandboxes (--fast skips the timer wait).
+gbx setup-local              Set up the local libvirt backend (experimental).
 Limits: <=$MAX_CPU cpu, <=$MAX_MEM MB, <=$MAX_DISK GB, <=$MAX_TTL h; $NODE_MAX per node${LOCAL_NAME:+, $LOCAL_MAX on $LOCAL_NAME}.
 Config: $CONFIG
 EOF
@@ -146,7 +149,7 @@ create() {
 	is_local "$host" && vm=1
 	# Parallel agents: hold a lock from picking the id until the guest exists.
 	mkdir -p "$HOME/.cache"; exec 9>"$HOME/.cache/sbx.lock"; flock -w 600 9 || die "lock timeout"
-	local id; id=$(free_id); name=${name:-sbx-$id}
+	local id; id=$(free_id); name=${name:-gbx-$id}
 	local taken; taken=$(find_sbx "$name"); [ -z "$taken" ] || die "name $name in use"
 	local exp=$(( $(date +%s) + ttl * 3600 )) ip="$sub.$((id - ID_MIN + 10))" kind=lxc
 	[ "$vm" = 1 ] && kind=vm
@@ -264,9 +267,9 @@ case $cmd in
 		inv | while IFS=$'\t' read -r n h k i ip s e c m; do
 			printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$n" "$h" "$k" "$i" "$ip" "$s" "$(date -d "@$e" '+%m-%d %H:%M')" "$c" "$m"
 		done;;
-	ssh) [ $# -ge 1 ] || die "sbx ssh NAME [CMD]"; r=$(need "$1"); IFS=$'\t' read -r _ h k _ ip _ <<<"$r"; shift
+	ssh) [ $# -ge 1 ] || die "gbx ssh NAME [CMD]"; r=$(need "$1"); IFS=$'\t' read -r _ h k _ ip _ <<<"$r"; shift
 		ssh_to "$h" "$k" "$ip" "$@";;
-	cp) [ $# -eq 2 ] || die "sbx cp SRC DST"; a=() pfx=""
+	cp) [ $# -eq 2 ] || die "gbx cp SRC DST"; a=() pfx=""
 		for x in "$1" "$2"; do
 			if [[ $x == *:* ]]; then r=$(need "${x%%:*}"); IFS=$'\t' read -r _ h k _ ip _ <<<"$r"
 				pfx=$(jump_of "$h"); a+=("$(user_of "$k")@$ip:${x#*:}")
@@ -275,13 +278,13 @@ case $cmd in
 		# shellcheck disable=SC2086
 		scp -r "${SSHO[@]}" $pfx "${a[@]}";;
 	ip) r=$(need "${1:?NAME}"); IFS=$'\t' read -r _ h _ _ ip _ <<<"$r"; echo "$ip via $(hop_of "$h")";;
-	extend) [ $# -eq 2 ] || die "sbx extend NAME HOURS"; posint HOURS "$2"; [ "$2" -le "$MAX_TTL" ] || die "ttl <= $MAX_TTL"
+	extend) [ $# -eq 2 ] || die "gbx extend NAME HOURS"; posint HOURS "$2"; [ "$2" -le "$MAX_TTL" ] || die "ttl <= $MAX_TTL"
 		r=$(need "$1"); IFS=$'\t' read -r n h k id _ <<<"$r"; e=$(( $(date +%s) + $2 * 3600 ))
 		if is_local "$h"; then "${VIRSH[@]}" desc "sbx-$n" --config --live "sbx id=$id exp=$e" >/dev/null 2>&1 ||
 			"${VIRSH[@]}" desc "sbx-$n" --config "sbx id=$id exp=$e" >/dev/null
 		else pve "$h" "$( [ "$k" = lxc ] && echo pct || echo qm ) set $id --tags 'sbx;exp-$e'" >/dev/null; fi
 		echo "$n expires $(date -d "@$e" '+%m-%d %H:%M')";;
-	destroy|rm) [ $# -ge 1 ] || die "sbx destroy NAME..."; for n in "$@"; do destroy_one "$n"; done;;
+	destroy|rm) [ $# -ge 1 ] || die "gbx destroy NAME..."; for n in "$@"; do destroy_one "$n"; done;;
 	reap) reap;;
 	verify) exec "$HERE/smoke.sh" "$@";;
 	setup-local) setup_local;;

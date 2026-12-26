@@ -105,7 +105,7 @@ normal() {
 		ip=10.10.0.${n#*:} n=${n%:*}
 		want NET "$(py $n tcp 8.8.4.4)" "$n to the internet, TCP"
 		want answer "$(py $n ask 8.8.4.4)" "$n to the internet, UDP (DNS)"
-		want $n "$(py node tcp $ip)" "node to $n (sbx ssh)"
+		want $n "$(py node tcp $ip)" "node to $n (gbx ssh)"
 		want nobody "$(py $n tcp 10.10.0.1)" "$n to the node"
 		want nobody "$(py $n tcp 192.168.1.20)" "$n to the LAN"
 		[ $n = B ] || want nobody "$(py $n tcp 10.10.0.11)" "$n to sandbox B"
